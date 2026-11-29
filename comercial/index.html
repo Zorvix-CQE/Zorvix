@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zorvix · Cobros</title><!-- v1.3 -->
+<title>Zorvix · Cobros</title><!-- v1.4 -->
 <meta name="description" content="Cobros de Zorvix · Centro Quirúrgico Especializado">
 <meta name="theme-color" content="#7B5DC2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#16131F" media="(prefers-color-scheme: dark)">
@@ -909,6 +909,7 @@ html[data-tema="oscuro"] .vista-doc{background:#fff;color:#1C1B22}
     <section id="vista-recibo" class="vista oculto">
       <button class="volver" type="button" id="r-volver">← Volver a la cuenta</button>
       <div id="r-aviso"></div>
+      <div id="r-vouchers" style="margin-bottom:14px"></div>
       <div class="vista-doc" id="r-area"></div>
       <div class="fila">
         <button class="btn" type="button" id="r-imprimir">Imprimir recibo</button>
@@ -1071,6 +1072,17 @@ function ymd(d){ return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(
 /* El catálogo guarda los métodos sin acentos; en pantalla y en el recibo se leen bien. */
 const METODO_TXT = {'Tarjeta credito':'Tarjeta de crédito','Tarjeta debito':'Tarjeta de débito','Efectivo':'Efectivo','Transferencia':'Transferencia'};
 const metTxt = (m) => METODO_TXT[m] || m;
+/* Los vouchers viven en el Drive de zorvix.cqe. Con varias cuentas de Google
+   abiertas, Drive abre con la primera y dice "Necesitas acceso"; authuser lo
+   manda directo a la cuenta dueña. */
+const CUENTA_DRIVE = 'zorvix.cqe@gmail.com';
+function ligaVoucher(url){
+  if (!url) return '';
+  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'authuser=' + encodeURIComponent(CUENTA_DRIVE);
+}
+function botonVoucher(url){
+  return url ? '<a class="mini neutro" href="' + esc(ligaVoucher(url)) + '" target="_blank" rel="noopener">Ver</a>' : '<span class="suave chico">—</span>';
+}
 function cargando(on){ $('cargando').classList.toggle('on', !!on); }
 function aviso(destino, clase, texto){
   $(destino).innerHTML = texto ? '<div class="aviso ' + clase + '">' + esc(texto) + '</div>' : '';
@@ -1504,7 +1516,7 @@ function pintaPagos(){
         '<td class="concepto">' + esc(metTxt(p.metodo)) + '<small>' + esc(p.cuenta) + (p.referencia ? ' · ref. ' + esc(p.referencia) : '') +
           (p.estado === 'Anulado' ? ' · anulado: ' + esc(p.anulado_motivo) : '') + (p.factura_folio ? ' · factura ' + esc(p.factura_folio) : '') + '</small></td>' +
         '<td class="num">' + (p.momento === 'Devolucion' ? '−' : '') + (p.moneda === 'USD' ? usd(p.monto) + '<br><span class="suave">' + dinero(p.monto_mxn) + '</span>' : dinero(p.monto)) + '</td>' +
-        '<td>' + (p.comprobante ? '<a href="' + esc(p.comprobante) + '" target="_blank" rel="noopener">Ver</a>' : '<span class="suave">—</span>') + '</td>' +
+        '<td>' + botonVoucher(p.comprobante) + '</td>' +
         '<td class="acc">' + (puedeAnular ? '<button class="mini" type="button" data-anular-recibo="' + esc(p.recibo) + '">Anular recibo</button>' : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
   $('k-pagos').querySelectorAll('[data-recibo]').forEach(b => { b.onclick = () => verRecibo(b.dataset.recibo); });
@@ -1832,6 +1844,12 @@ function muestraRecibo(msg){
   if (RECIBO.anulado) aviso('r-aviso', 'malo', 'Este recibo está anulado.');
   $('r-volver').textContent = RECIBO.libre ? '← Cobro libre' : '← Volver a la cuenta';
   $('r-area').innerHTML = docRecibo(RECIBO);
+  const conVoucher = (RECIBO.lineas || []).filter(l => l.comprobante);
+  $('r-vouchers').innerHTML = conVoucher.length
+    ? '<div class="fila" style="margin-top:0">' + conVoucher.map(l =>
+        '<a class="btn sec" href="' + esc(ligaVoucher(l.comprobante)) + '" target="_blank" rel="noopener">Ver voucher · ' +
+        esc(metTxt(l.metodo)) + ' ' + dinero(l.monto_mxn) + '</a>').join('') + '</div>'
+    : '';
   window.scrollTo({top:0, behavior:'smooth'});
 }
 $('r-volver').onclick = () => RECIBO.libre ? muestra('libre') : abreCuenta(RECIBO.caso_id);
@@ -2094,12 +2112,13 @@ function pintaReporte(){
   const conc = YO.autoriza && YO.nivel === 'escritura';
   $('rp-conc-sub').textContent = conc ? 'Marque lo que ya vio reflejado en el estado de cuenta del banco.' : 'Detalle de cada movimiento del periodo.';
   $('rp-detalle').innerHTML = R.pagos.length
-    ? '<div class="tabla-scroll"><table class="tabla-cuenta"><thead><tr><th>Recibo</th><th>Fecha</th><th>Paciente</th><th>Forma · cuenta</th><th class="num">Monto</th><th>Conciliado</th></tr></thead><tbody>' +
+    ? '<div class="tabla-scroll"><table class="tabla-cuenta"><thead><tr><th>Recibo</th><th>Fecha</th><th>Paciente</th><th>Forma · cuenta</th><th class="num">Monto</th><th>Voucher</th><th>Conciliado</th></tr></thead><tbody>' +
       R.pagos.map(p => '<tr class="' + (p.estado === 'Anulado' ? 'anulado' : '') + '"><td class="mono">' + esc(p.recibo) + '</td>' +
         '<td class="chico">' + esc(fechaCorta(p.timestamp)) + ' ' + esc(horaDe(p.timestamp)) + '</td>' +
         '<td class="concepto">' + esc(p.paciente) + '<small>' + (p.momento === 'Libre' ? 'Cobro libre · ' + esc(p.concepto || p.procedimiento) : esc(p.folio_caso) + ' · ' + esc(p.momento === 'Devolucion' ? 'Devolución' : p.momento)) + '</small></td>' +
         '<td class="concepto">' + esc(metTxt(p.metodo)) + '<small>' + esc(p.cuenta) + (p.referencia ? ' · ' + esc(p.referencia) : '') + '</small></td>' +
         '<td class="num">' + (signo(p) < 0 ? '−' : '') + dinero(p.monto_mxn) + '</td>' +
+        '<td>' + (p.metodo === 'Efectivo' && !p.comprobante ? '<span class="suave chico">no aplica</span>' : botonVoucher(p.comprobante)) + '</td>' +
         '<td class="acc">' + (p.metodo === 'Efectivo' ? '<span class="suave chico">' + (p.corte === 'PREVIO-AL-SISTEMA' ? 'entregado antes' : (p.corte ? esc(p.corte) : 'sin corte')) + '</span>'
           : (conc && p.estado === 'Vigente' ? '<input type="checkbox" style="width:auto" data-conc="' + esc(p.id) + '"' + (p.conciliado ? ' checked' : '') + ' data-orig="' + (p.conciliado ? 1 : 0) + '">'
              : (p.conciliado ? '✓' : '—'))) + '</td></tr>').join('') + '</tbody></table></div>'
