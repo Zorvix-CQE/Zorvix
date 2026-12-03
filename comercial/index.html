@@ -579,6 +579,10 @@ td.num,th.num{text-align:right}
 .doc .doc-total b{font-family:var(--zx-display);font-size:18px;font-weight:500}
 .doc .leyenda{font-size:10.5px;color:#6E6980;border-top:1px solid #E6E2F0;padding-top:10px;margin-top:10px;line-height:1.5}
 .doc .firmas{display:grid;grid-template-columns:1fr 1fr;gap:50px;margin-top:56px}
+.doc .firmas img{display:block;height:70px;max-width:100%;margin:0 auto 4px;object-fit:contain}
+.co-firmas{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px}
+@media (max-width:700px){.co-firmas{grid-template-columns:1fr}}
+.co-pad{display:block;width:100%;height:150px;background:#fff;border:1px solid var(--zx-borde-fuerte);border-radius:10px;touch-action:none;cursor:crosshair;margin-top:4px}
 .doc .firmas div{border-top:1px solid #1C1B22;padding-top:6px;text-align:center;font-size:11px;color:#6E6980}
 .doc .sello-anulado{border:2px solid #A32D2D;color:#A32D2D;display:inline-block;padding:4px 14px;font-weight:700;
   letter-spacing:.2em;transform:rotate(-4deg);margin-bottom:10px}
@@ -932,6 +936,16 @@ html[data-tema="oscuro"] .vista-doc{background:#fff;color:#1C1B22}
             <div><label for="co-entrega">Se entrega a</label><input id="co-entrega" maxlength="120" placeholder="Nombre de quien recibe"></div>
           </div>
           <div style="margin-top:14px"><label for="co-notas">Notas (obligatorias si hay diferencia)</label><input id="co-notas" maxlength="400"></div>
+          <h3 class="grupo" style="margin-top:18px">Firmas</h3>
+          <div class="rejilla">
+            <div><label for="co-entrega-por">Entrega</label><input id="co-entrega-por" maxlength="120" placeholder="Nombre de quien entrega el efectivo"></div>
+          </div>
+          <div class="co-firmas">
+            <div><label>Firma de quien entrega</label><canvas class="co-pad" id="co-firma-entrega"></canvas>
+              <button class="btn txt" type="button" data-borra="co-firma-entrega">Borrar</button></div>
+            <div><label>Firma de quien recibe y contó</label><canvas class="co-pad" id="co-firma-recibe"></canvas>
+              <button class="btn txt" type="button" data-borra="co-firma-recibe">Borrar</button></div>
+          </div>
           <div id="co-dif"></div>
           <div class="fila"><button class="btn" type="button" id="co-registrar">Registrar corte e imprimir</button></div>
         </div>
@@ -1953,6 +1967,8 @@ async function cargaCorte(){
       : '<div class="vacio">No hay efectivo pendiente de corte.</div>';
     $('co-form').classList.toggle('oculto', !c.pagos.length || YO.nivel !== 'escritura');
     $('co-mxn').value = ''; $('co-usd').value = ''; $('co-notas').value = ''; aviso('co-dif','','');
+    if (!$('co-entrega-por').value && YO) $('co-entrega-por').value = YO.nombre || '';
+    if (c.pagos.length) { firmaPad('co-firma-entrega'); firmaPad('co-firma-recibe'); }
     if (!$('co-entrega').value) $('co-entrega').value = '';
     $('co-historial').innerHTML = (h.cortes || []).length
       ? (h.cortes || []).map(k => '<div class="caso" data-corte="' + esc(k.id) + '"><div class="top"><div><span class="folio">' + esc(k.id) + '</span>' +
@@ -1981,13 +1997,19 @@ function difCorte(){
 $('co-mxn').oninput = difCorte; $('co-usd').oninput = difCorte;
 $('co-registrar').onclick = async function(){
   if ($('co-mxn').value === '') return aviso('co-dif','malo','Capture lo que contó en MXN (aunque sea 0).');
+  if (!$('co-entrega-por').value.trim()) return aviso('co-dif','malo','Escriba el nombre de quien entrega el efectivo.');
+  if (!$('co-entrega').value.trim()) return aviso('co-dif','malo','Escriba a quién se entrega el efectivo.');
+  if (firmaVacia('co-firma-entrega')) return aviso('co-dif','malo','Falta la firma de quien entrega.');
+  if (firmaVacia('co-firma-recibe')) return aviso('co-dif','malo','Falta la firma de quien recibe.');
   const ok = await pide('Registrar corte', 'Se entregan ' + dinero($('co-mxn').value) +
     (Number($('co-usd').value) ? ' y ' + usd($('co-usd').value) : '') + ' a ' + ($('co-entrega').value || '—') + '.', {boton:'Registrar corte'});
   if (!ok) return;
   try{
     const r = await api('registrarCorte', {
       pago_ids: CORTE.pagos.map(p => p.id), contado_mxn: $('co-mxn').value, contado_usd: $('co-usd').value || 0,
-      entregado_a: $('co-entrega').value, notas: $('co-notas').value
+      entregado_a: $('co-entrega').value, notas: $('co-notas').value,
+      entrega_nombre: $('co-entrega-por').value.trim(),
+      firma_entrega: firmaPng('co-firma-entrega'), firma_recibe: firmaPng('co-firma-recibe')
     });
     imprime(docCorte(r.corte));
     toast('Corte ' + r.corte.id + ' registrado');
@@ -2006,8 +2028,38 @@ function docCorte(k){
       '<tr><td>MXN</td><td class="num">' + dinero(k.esperado_mxn) + '</td><td class="num">' + dinero(k.contado_mxn) + '</td><td class="num">' + dinero(k.dif_mxn) + '</td></tr>' +
       (k.esperado_usd || k.contado_usd ? '<tr><td>USD</td><td class="num">' + usd(k.esperado_usd) + '</td><td class="num">' + usd(k.contado_usd) + '</td><td class="num">' + usd(k.dif_usd) + '</td></tr>' : '') +
     '</tbody></table>' + (k.notas ? '<div class="chico">Notas: ' + esc(k.notas) + '</div>' : '') +
-    '<div class="firmas"><div>Entrega · ' + esc(k.registrado_por) + '</div><div>Recibe · ' + esc(k.entregado_a) + '</div></div></div>';
+    '<div class="firmas"><div>' + (k.firma_entrega ? '<img src="' + esc(k.firma_entrega) + '" alt="">' : '') + 'Entrega · ' + esc(k.entrega_nombre || k.registrado_por) + '</div>' +
+      '<div>' + (k.firma_recibe ? '<img src="' + esc(k.firma_recibe) + '" alt="">' : '') + 'Recibe y contó · ' + esc(k.entregado_a) + '</div></div></div>';
 }
+/* ── Firma en pantalla (dedo, lápiz o mouse) ── */
+const FIRMAS = {};
+function firmaPad(id){
+  const cv = $(id); if (!cv) return;
+  const r = Math.max(window.devicePixelRatio || 1, 1), w = cv.clientWidth || 320, h = cv.clientHeight || 150;
+  cv.width = w * r; cv.height = h * r;
+  const x = cv.getContext('2d'); x.setTransform(r, 0, 0, r, 0, 0);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+  x.lineWidth = 2.2; x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = '#1C1B22';
+  FIRMAS[id] = 0;
+  if (cv.dataset.listo) return; cv.dataset.listo = '1';
+  let dib = false, ult = null;
+  const pos = e => { const b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); dib = true; ult = pos(e); try{ cv.setPointerCapture(e.pointerId); }catch(_){} });
+  cv.addEventListener('pointermove', e => { if (!dib) return; e.preventDefault(); const p = pos(e), c = cv.getContext('2d');
+    c.beginPath(); c.moveTo(ult.x, ult.y); c.lineTo(p.x, p.y); c.stroke(); ult = p; FIRMAS[id]++; });
+  ['pointerup','pointercancel','pointerleave'].forEach(t => cv.addEventListener(t, () => { dib = false; }));
+}
+function firmaVacia(id){ return !(FIRMAS[id] >= 8); }
+/* PNG reducido (≈400×110) para que quepa en una celda de la hoja */
+function firmaPng(id){
+  const cv = $(id), o = document.createElement('canvas'); o.width = 400; o.height = 110;
+  const c = o.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, 400, 110);
+  c.drawImage(cv, 0, 0, 400, 110);
+  return o.toDataURL('image/png');
+}
+document.querySelectorAll('[data-borra]').forEach(function(b){
+  b.onclick = function(){ const id = b.dataset.borra, cv = $(id); delete cv.dataset.listo; const n = cv.cloneNode(true); cv.parentNode.replaceChild(n, cv); firmaPad(id); };
+});
 
 /* ═══════════════════════ FACTURAS ═══════════════════════ */
 async function cargaFacturas(){
