@@ -765,6 +765,45 @@ html[data-tema="oscuro"] #acceso .iso{content:url("../assets/zorvix-iso-blanco.p
           </div>
         </div>
 
+        <!-- Reprogramar la cirugía.
+
+             Hasta hoy la hora de una cirugía sólo se podía mover en la agenda
+             de Google, y ése resultó ser el camino inseguro: el importador
+             copia la agenda a la hoja cada quince minutos y escribe la hora
+             nueva directo, SIN verificar que el quirófano esté libre y dejando
+             el apartado (Slot_Key) en la hora vieja.
+
+             El backend siempre supo hacerlo bien —toma el candado, verifica
+             quirófano y cama, recalcula la hora de fin y el apartado—. Lo que
+             no existía era por dónde pedírselo, igual que pasaba con el
+             anestesiólogo. Al guardar aquí, el evento de la agenda se mueve
+             solo; y si la agenda no acepta el movimiento, el caso se queda
+             como estaba, para que la hoja y la agenda nunca digan horas
+             distintas. -->
+        <div id="c-repro" class="oculto" style="margin-top:12px">
+          <div class="fila">
+            <button class="btn sec" id="c-repro-abrir" type="button">Reprogramar</button>
+            <span id="c-repro-msg"></span>
+          </div>
+          <div id="c-repro-caja" class="oculto" style="margin-top:8px">
+            <div class="rejilla">
+              <div><label for="c-repro-fecha">Fecha nueva</label>
+                <input type="date" id="c-repro-fecha"></div>
+              <div><label for="c-repro-hora">Hora de entrada</label>
+                <input type="time" id="c-repro-hora" step="300"></div>
+              <div><label for="c-repro-mins">Tiempo de quirófano (min)</label>
+                <input type="number" id="c-repro-mins" min="15" step="15" inputmode="numeric"></div>
+              <div><label for="c-repro-quirofano">Quirófano</label>
+                <select id="c-repro-quirofano"></select></div>
+            </div>
+            <p class="sub" id="c-repro-nota" style="padding-left:0;margin:10px 0 0"></p>
+            <div class="fila" style="margin-top:10px">
+              <button class="btn" id="c-repro-ok" type="button">Guardar la nueva fecha</button>
+              <button class="btn sec" id="c-repro-no" type="button">Mejor no</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Valoración prequirúrgica.
 
              Estas columnas existían en la hoja Casos desde el principio y el
@@ -1430,6 +1469,7 @@ async function abreCaso(id){
   $('c-ficha').classList.toggle('oculto', !r.paciente);
   pintaPrequirurgica(r.caso, !!r.puedo_editar);
   pintaAnestesiologo(r.caso, !!r.puedo_editar);
+  pintaReprogramar(r.caso, !!r.puedo_editar);
   $('c-msg').textContent = '';
   muestra('vista-caso');
   cargaCotizacionDeCaso(id, !!r.puedo_editar);
@@ -1558,6 +1598,107 @@ $('c-anest-ok').onclick = async function(){
         'nadie puede entrar a escribir la preanest\u00e9sica hasta que se le asigne uno.</span>';
   }catch(e){
     $('c-anest-msg').innerHTML = '<span class="pastilla warn">'+esc(e.message)+'</span>';
+  }finally{ boton.disabled = false; }
+};
+
+/* ── Reprogramar la cirugía ─────────────────────────────────────
+
+   Manda Fecha_Cirugia y Hora_Inicio juntas aunque sólo cambie una: el
+   backend necesita las dos para rearmar el instante, reverificar el
+   quirófano y recalcular la hora de fin y el apartado. Lo que NO manda es
+   Hora_Fin ni Slot_Key —esos los escribe él, y si se mandaran desde aquí
+   habría dos lugares calculando lo mismo—.
+
+   El catálogo de quirófanos se pide una sola vez y se guarda: esta pantalla
+   se abre muchas veces por jornada y el catálogo no cambia en el día. */
+let QUIROFANOS = null;
+
+async function cargaQuirofanos(){
+  if (QUIROFANOS) return QUIROFANOS;
+  try{
+    /* 30 días, igual que las otras dos llamadas de esta app. No porque haga
+       falta la ocupación —aquí sólo se usa la lista de quirófanos— sino para
+       no estrenar un valor que nadie ha probado contra el backend. */
+    const d = await api('disponibilidad', {dias: 30});
+    QUIROFANOS = d.quirofanos || [];
+  }catch(e){ QUIROFANOS = []; }
+  return QUIROFANOS;
+}
+
+async function pintaReprogramar(caso, puedoEditar){
+  const caja = $('c-repro');
+  /* Una cirugía en curso, realizada o cancelada ya no se reprograma: eso se
+     corrige por otro lado. Mismo criterio que el botón de cancelar. */
+  const est = String(caso.Estatus_Agenda || '').toLowerCase().trim();
+  const sePuede = puedoEditar && ['en curso', 'realizado', 'cancelado'].indexOf(est) < 0;
+  caja.classList.toggle('oculto', !sePuede);
+  $('c-repro-caja').classList.add('oculto');
+  $('c-repro-msg').textContent = '';
+  if (!sePuede) return;
+
+  $('c-repro-fecha').value = String(caso.Fecha_Cirugia || '').slice(0, 10);
+  $('c-repro-hora').value  = String(caso.Hora_Inicio || '').slice(0, 5);
+  $('c-repro-mins').value  = caso.Tiempo_Bloqueado_Min || '';
+
+  const lista = await cargaQuirofanos();
+  const actual = String(caso.Quirofano || '');
+  $('c-repro-quirofano').innerHTML = (lista.length
+    ? lista.map(function(q){
+        return '<option value="'+esc(q.id)+'"'+(String(q.id) === actual ? ' selected' : '')+'>'+
+               esc(q.nombre)+(q.minutos_max ? ' (hasta '+esc(q.minutos_max)+' min)' : '')+'</option>';
+      }).join('')
+    : '<option value="'+esc(actual)+'" selected>'+esc(actual || '—')+'</option>');
+
+  $('c-repro-nota').textContent = 'Al guardar se revisa que el quirófano esté libre a la hora ' +
+    'nueva y se mueve también el evento de la agenda.';
+}
+
+$('c-repro-abrir').onclick = function(){
+  $('c-repro-caja').classList.remove('oculto');
+  $('c-repro-fecha').focus();
+};
+$('c-repro-no').onclick = function(){
+  $('c-repro-caja').classList.add('oculto');
+  $('c-repro-msg').textContent = '';
+};
+
+$('c-repro-ok').onclick = async function(){
+  if (!CASO_SEL) return;
+  const fecha = String($('c-repro-fecha').value || '').trim();
+  const hora  = String($('c-repro-hora').value || '').trim();
+  const mins  = String($('c-repro-mins').value || '').trim();
+  const quir  = String($('c-repro-quirofano').value || '').trim();
+
+  if (!fecha || !hora){
+    $('c-repro-msg').innerHTML = '<span class="pastilla warn">Falta la fecha o la hora</span>';
+    return;
+  }
+  const igual = fecha === String(CASO_SEL.Fecha_Cirugia || '').slice(0,10) &&
+                hora  === String(CASO_SEL.Hora_Inicio || '').slice(0,5) &&
+                mins  === String(CASO_SEL.Tiempo_Bloqueado_Min || '') &&
+                quir  === String(CASO_SEL.Quirofano || '');
+  if (igual){
+    $('c-repro-msg').innerHTML = '<span class="pastilla">No hubo cambio</span>';
+    return;
+  }
+
+  const cambios = { Fecha_Cirugia: fecha, Hora_Inicio: hora };
+  if (mins) cambios.Tiempo_Bloqueado_Min = mins;
+  if (quir) cambios.Quirofano = quir;
+
+  const boton = $('c-repro-ok');
+  boton.disabled = true;
+  $('c-repro-msg').innerHTML = '<span class="pastilla">Moviendo la cirugía y su evento…</span>';
+  try{
+    await api('actualizarCaso', {caso_id: CASO_SEL.Caso_ID, cambios: cambios});
+    await cargaCasos();
+    await abreCaso(CASO_SEL.Caso_ID);
+    $('c-repro-msg').innerHTML = '<span class="pastilla ok">Reprogramada al ' + esc(fecha) +
+      ' a las ' + esc(hora) + '. El evento de la agenda ya se movió.</span>';
+  }catch(e){
+    /* El backend revierte solo si la agenda no aceptó, así que aquí el
+       mensaje puede decir con verdad que nada quedó a medias. */
+    $('c-repro-msg').innerHTML = '<span class="pastilla warn">'+esc(e.message)+'</span>';
   }finally{ boton.disabled = false; }
 };
 
