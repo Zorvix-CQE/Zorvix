@@ -269,6 +269,14 @@ async function cargarApps() {
   const cont = document.getElementById('mosaicos');
   try {
     const apps = await api('portal.apps');
+    // La deja lista para el botón flotante de las apps (zorvix-nav.js),
+    // marcada con el correo para que otra persona no herede la lista.
+    try {
+      const t = sessionStorage.getItem('zx_token') || '';
+      const p = JSON.parse(decodeURIComponent(escape(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))));
+      sessionStorage.setItem('zx_apps', JSON.stringify({ t: Date.now(), e: String(p.email||'').toLowerCase(),
+        apps: apps.filter(a => a.nivel) }));
+    } catch (e) {}
     cont.innerHTML = apps.map(a => `
       <button class="zx-mosaico"
               ${a.nivel ? `onclick="location.href='${a.url}'"` : 'disabled aria-disabled="true"'}>

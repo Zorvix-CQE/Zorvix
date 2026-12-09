@@ -611,6 +611,9 @@ function initGIS(){
 
 async function onCredencial(resp){
   $('loginErr').textContent = 'Verificando…';
+  // La misma credencial que usan las demás apps de Zorvix (pestaña actual):
+  // con ella el botón de navegación sabe a qué apps tiene permiso.
+  try { sessionStorage.setItem('zx_token', resp.credential); } catch(e){}
   try {
     const j = await api('sesion', { idToken: resp.credential, token:'' });
     S.token = j.token; S.usuario = j.usuario;
@@ -1377,5 +1380,7 @@ $('avatar').onclick = () => ir('mas');
   if (s && s.token && s.usuario && Date.now() - (s.t||0) < 11.5*3600e3){ S.token = s.token; S.usuario = s.usuario; entrar(); }
 })();
 </script>
+<!-- Navegación entre apps de Zorvix (botón flotante) -->
+<script src="../zorvix-nav.js" data-abajo="104" defer></script>
 </body>
 </html>
