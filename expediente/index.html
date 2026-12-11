@@ -2002,13 +2002,26 @@ function renglonDeCaso(c){
     : '<span class="etq warn" title="Este internamiento no trae estatus en la agenda">' +
       'sin estatus</span> ';
 
+  /* La fecha que llevan los formatos. Antes salía siempre la de HOY, así que
+     el paquete no se podía imprimir la víspera sin quedar fechado un día
+     antes de la cirugía. Ahora arranca en la fecha de la cirugía y se puede
+     cambiar; manda sobre todos los botones de este internamiento. */
+  const fCx = String(c.Fecha_Cirugia || '').slice(0,10);
+  const fDef = /^\d{4}-\d{2}-\d{2}$/.test(fCx) ? fCx : hoyISO();
+  const selFecha = e.cancelada ? '' :
+    '<label class="det" style="display:inline-flex;align-items:center;gap:6px" ' +
+      'title="Fecha que se imprime en los formatos de este internamiento. ' +
+      'Por omisión es la de la cirugía, para poder imprimir el paquete desde un día antes.">' +
+      'Fecha en formatos <input type="date" class="fecha-formatos" data-caso="' + esc(c.Caso_ID) +
+      '" value="' + fDef + '" style="width:auto"></label> ';
+
   return '<div class="renglon caso' + (e.cancelada ? ' tenue' : '') + '" style="cursor:default">' +
     '<span class="hora">' + esc(String(c.Fecha_Cirugia || '').slice(5,10) || '—') + '</span>' +
     '<div class="crece"><div class="nom">' + esc(c.Procedimiento_Principal || 'Sin procedimiento') + '</div>' +
     '<div class="det">' + esc(c.Cirujano_Nombre || c.Cirujano_Email || '—') +
       ' · anestesia ' + esc(c.Anestesiologo_Nombre || c.Anestesiologo_Email || '—') +
       ' · ' + esc(c.Folio_Caso || c.Caso_ID) + '</div></div>' +
-    '<div class="caso-botones">' +
+    '<div class="caso-botones">' + selFecha +
     (e.cancelada
       ? '<span class="det">Cancelada: no se imprime nada de este internamiento.</span> '
       : boton('paquete', 'Paquete de ingreso', 'primario',
@@ -2343,9 +2356,12 @@ function medicoDelPadron(correo, nombreSuelto){
   return { nombre: nombreSuelto || correo || '', cedula: '', cedula_esp: '' };
 }
 
-function datosDeFormato(caso){
+function datosDeFormato(caso, fechaISO){
   const p = EXP.paciente || {};
-  const hoy = hoyISO();
+  /* «hoy» aquí es la fecha que llevan los formatos: la que se eligió en el
+     renglón del internamiento, o la de hoy si no vino ninguna válida. La
+     edad también se calcula a esa fecha. */
+  const hoy = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaISO || '')) ? fechaISO : hoyISO();
   const num = v => { const n = parseFloat(String(v || '').replace(',', '.')); return isFinite(n) && n > 0 ? n : null; };
   const peso = num(caso.Peso_Kg);
   let talla = num(caso.Talla_Cm);
@@ -2660,7 +2676,9 @@ async function imprimeFormatos(casoId, claves, boton){
   const margenes = document.createElement('style');
   margenes.id = 'margenes-formato';
   try{
-    const d = datosDeFormato(caso);
+    const sel = Array.from(document.querySelectorAll('.fecha-formatos'))
+      .filter(i => i.dataset.caso === String(casoId))[0];
+    const d = datosDeFormato(caso, sel && sel.value);
     let html = '';
     let avisoIdent = '';
     const par = dobleCara();
