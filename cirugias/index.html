@@ -638,6 +638,12 @@ html[data-tema="oscuro"] #acceso .iso{content:url("../assets/zorvix-iso-blanco.p
         <div id="p-ficha-pasadas"></div>
       </div>
       <div class="tarjeta">
+        <h2>Diferidas · esperando fecha <span id="p-dif-n" class="cuenta"></span></h2>
+        <p class="sub">Se pospusieron sin fecha nueva. El quirófano ya está libre;
+          lo que falta es volver a agendarlas.</p>
+        <div id="p-diferidas"></div>
+      </div>
+      <div class="tarjeta">
         <h2>Apartados vencidos</h2>
         <p class="sub">Nadie los confirmó y están ocupando quirófano.</p>
         <div id="p-preaparto"></div>
@@ -969,14 +975,49 @@ html[data-tema="oscuro"] #acceso .iso{content:url("../assets/zorvix-iso-blanco.p
           <button class="btn sec" id="c-ficha" type="button">Abrir ficha del paciente</button>
           <button class="btn sec" id="c-expediente" type="button">Abrir expediente</button>
           <button class="btn sec" id="c-confirmar" type="button">Confirmar el caso</button>
+          <button class="btn sec" id="c-diferir" type="button">Diferir sin fecha</button>
           <button class="btn sec" id="c-cancelar" type="button">Cancelar la cirugía</button>
           <button class="btn sec" id="c-volver" type="button">Volver</button>
           <span id="c-msg"></span>
         </div>
 
+        <!-- Diferir: se pospone y todavía no hay fecha.
+
+             El quirófano se suelta solo —una diferida no cuenta como caso
+             vivo— pero el caso no se pierde: sigue en la lista y aparece en
+             Pendientes esperando fecha. Se pide motivo por la misma razón que
+             al cancelar: dentro de tres semanas es lo único que va a explicar
+             por qué esta cirugía está en el aire. -->
+        <div class="fila oculto" id="c-diferir-caja" style="flex-direction:column;align-items:stretch;gap:8px">
+          <label for="c-diferir-motivo">Por qué se difiere — mínimo 10 caracteres</label>
+          <textarea id="c-diferir-motivo" rows="2"
+            placeholder="La paciente pidió posponerla y va a avisar, faltan estudios, se reprograma en enero…"></textarea>
+          <p class="sub" style="padding-left:0;margin:0">El quirófano queda libre de inmediato.
+            La cirugía sigue visible y vuelve a la agenda cuando le ponga fecha con
+            <b>Reprogramar</b>.</p>
+          <div class="fila">
+            <button class="btn sec" id="c-diferir-ok" type="button">Sí, diferirla</button>
+            <button class="btn sec" id="c-diferir-no" type="button">Mejor no</button>
+          </div>
+        </div>
+
         <!-- La cancelación pide motivo antes de tocar nada: es lo único que va
-             a quedar explicando el hueco en la agenda. -->
+             a quedar explicando el hueco en la agenda.
+
+             El motivo lleva ahora una categoría adelante. Antes era texto libre
+             y eso metía en la misma bolsa «duplicado» —un error de captura— con
+             «la paciente ya no quiso» —un dato de negocio—. El día que se quiera
+             saber la tasa real de cancelación, los duplicados la inflan. -->
         <div class="fila oculto" id="c-cancelar-caja" style="flex-direction:column;align-items:stretch;gap:8px">
+          <label for="c-cancelar-tipo">De qué se trata</label>
+          <select id="c-cancelar-tipo">
+            <option value="">— elija —</option>
+            <option value="paciente">La paciente la canceló</option>
+            <option value="medica">Causa médica</option>
+            <option value="centro">El centro no pudo</option>
+            <option value="duplicado">Duplicado · error de captura</option>
+            <option value="otro">Otro</option>
+          </select>
           <label for="c-cancelar-motivo">Por qué se cancela — mínimo 10 caracteres</label>
           <textarea id="c-cancelar-motivo" rows="2"
             placeholder="El paciente la pospuso, no llegaron los estudios, se dio de baja…"></textarea>
@@ -1028,7 +1069,12 @@ const ETIQUETA_AGENDA = {
   'Liberado': 'Liberado',
   'En curso': 'En curso',
   'Realizado': 'Realizado',
-  'Cancelado': 'Cancelado'
+  'Cancelado': 'Cancelado',
+  /* Diferida: pospuesta sin fecha nueva. No cuenta como caso vivo, así que
+     suelta el quirófano, pero no desaparece: sale en Pendientes esperando
+     fecha. Antes esto no existía y la cirugía se quedaba en una fecha falsa
+     o se cancelaba, que es como perderla. */
+  'Diferida': 'Diferida · sin fecha'
 };
 const etiquetaAgenda = (v) => ETIQUETA_AGENDA[String(v || '')] || String(v || '\u2014');
 
@@ -1426,8 +1472,13 @@ async function cargaCasos(){
      equipo, no UTC: a las 19:00 de México UTC ya es el día siguiente y
      «Hoy» se vaciaría solo a media tarde.                                 */
   const dia = hoyISO();
-  const GRUPOS = ['Hoy', 'Lo que sigue', 'Ya pasó', 'Sin fecha'];
-  const grupoDe = function(f){
+  const GRUPOS = ['Hoy', 'Lo que sigue', 'Ya pasó', 'Sin fecha', 'Diferidas · esperan fecha'];
+  /* Una diferida conserva su fecha vieja —dice de dónde venía— pero no debe
+     mezclarse con lo agendado: si se ordenara por esa fecha aparecería como
+     si fuera una cirugía de ese día, que es justo lo que no es. Va al final,
+     en su propio grupo. */
+  const grupoDe = function(f, caso){
+    if (caso && String(caso.Estatus_Agenda || '').toLowerCase().trim() === 'diferida') return 4;
     if (!f) return 3;
     if (f === dia) return 0;
     return f > dia ? 1 : 2;
@@ -1436,7 +1487,7 @@ async function cargaCasos(){
 
   CASOS.sort(function(a, b){
     const fa = fechaDe(a), fb = fechaDe(b);
-    const ga = grupoDe(fa), gb = grupoDe(fb);
+    const ga = grupoDe(fa, a), gb = grupoDe(fb, b);
     if (ga !== gb) return ga - gb;
     const ha = String(a.Hora_Inicio || ''), hb = String(b.Hora_Inicio || '');
     /* Hoy y el futuro, hacia adelante. El pasado, hacia atrás. */
@@ -1450,7 +1501,7 @@ async function cargaCasos(){
     const clase = est === 'Confirmado' ? 'ok' : (est === 'Preaparto' ? 'warn' : '');
     /* El corte se pinta cuando cambia el grupo, no antes: si hoy no hay nada,
        no aparece un «Hoy» vacío que haga dudar de si falta cargar algo. */
-    const g = grupoDe(fechaDe(x));
+    const g = grupoDe(fechaDe(x), x);
     let corte = '';
     if (g !== grupoPintado){
       grupoPintado = g;
@@ -1497,8 +1548,16 @@ async function abreCaso(id){
   const est = String(r.caso.Estatus_Agenda || '').toLowerCase().trim();
   $('c-cancelar').classList.toggle('oculto',
     !(r.puedo_editar && ['en curso', 'realizado', 'cancelado'].indexOf(est) < 0));
+  /* Diferir tiene una exclusión más que cancelar: una cirugía ya diferida no
+     se vuelve a diferir —no hay nada que soltar—, lo que toca es ponerle
+     fecha con Reprogramar. */
+  $('c-diferir').classList.toggle('oculto',
+    !(r.puedo_editar && ['en curso', 'realizado', 'cancelado', 'diferida'].indexOf(est) < 0));
+  $('c-diferir-caja').classList.add('oculto');
+  $('c-diferir-motivo').value = '';
   $('c-cancelar-caja').classList.add('oculto');
   $('c-cancelar-motivo').value = '';
+  $('c-cancelar-tipo').value = '';
   $('c-ficha').classList.toggle('oculto', !r.paciente);
   pintaPrequirurgica(r.caso, !!r.puedo_editar);
   pintaAnestesiologo(r.caso, !!r.puedo_editar);
@@ -1515,6 +1574,37 @@ $('c-volver').onclick = function(){ muestra('agenda'); };
    folio, la fecha y el paciente se quedan, porque hubo un quirófano apartado y
    una fecha que alguien le dio al paciente. El horario se libera solo: para la
    disponibilidad, un caso cancelado ya no aparta nada. */
+/* ── Diferir sin fecha ─────────────────────────────────────────── */
+$('c-diferir').onclick = function(){
+  $('c-diferir-caja').classList.remove('oculto');
+  $('c-diferir-motivo').focus();
+};
+$('c-diferir-no').onclick = function(){
+  $('c-diferir-caja').classList.add('oculto');
+  $('c-diferir-motivo').value = '';
+};
+$('c-diferir-ok').onclick = async function(){
+  const motivo = String($('c-diferir-motivo').value || '').trim();
+  if (motivo.length < 10){
+    $('c-msg').innerHTML = '<span class="pastilla warn">Diga por qué se difiere: ' +
+      'mínimo 10 caracteres.</span>';
+    $('c-diferir-motivo').focus();
+    return;
+  }
+  const boton = $('c-diferir-ok');
+  boton.disabled = true;
+  try{
+    await api('diferirCaso', { caso_id: CASO_SEL.Caso_ID, motivo: motivo });
+    $('c-diferir-caja').classList.add('oculto');
+    $('c-diferir-motivo').value = '';
+    await cargaCasos();
+    await abreCaso(CASO_SEL.Caso_ID);
+    $('c-msg').innerHTML = '<span class="pastilla warn">Diferida. El quirófano quedó libre ' +
+      'y la cirugía sigue en la lista, esperando fecha.</span>';
+  }catch(e){ $('c-msg').innerHTML = '<span class="pastilla warn">'+esc(e.message)+'</span>'; }
+  finally { boton.disabled = false; }
+};
+
 $('c-cancelar').onclick = function(){
   $('c-cancelar-caja').classList.remove('oculto');
   $('c-cancelar-motivo').focus();
@@ -1522,10 +1612,20 @@ $('c-cancelar').onclick = function(){
 $('c-cancelar-no').onclick = function(){
   $('c-cancelar-caja').classList.add('oculto');
   $('c-cancelar-motivo').value = '';
+  $('c-cancelar-tipo').value = '';
 };
 $('c-cancelar-ok').onclick = async function(){
-  const motivo = String($('c-cancelar-motivo').value || '').trim();
-  if (motivo.length < 10){
+  const libre = String($('c-cancelar-motivo').value || '').trim();
+  const tipo  = String($('c-cancelar-tipo').value || '').trim();
+  if (!tipo){
+    $('c-msg').innerHTML = '<span class="pastilla warn">Diga de qué se trata.</span>';
+    $('c-cancelar-tipo').focus();
+    return;
+  }
+  /* La categoría va al frente y entre corchetes: queda contable sin pedirle
+     al backend una columna nueva, y el texto libre se conserva entero. */
+  const motivo = '[' + tipo + '] ' + libre;
+  if (libre.length < 10){
     $('c-msg').innerHTML = '<span class="pastilla warn">Diga por qué se cancela: ' +
       'mínimo 10 caracteres.</span>';
     $('c-cancelar-motivo').focus();
@@ -2545,6 +2645,13 @@ async function cargaPendientes(){
     Array.prototype.forEach.call(
       document.querySelectorAll('#p-ficha [data-liga], #p-ficha-pasadas [data-liga]'),
       function(b){ b.onclick = function(ev){ mandarLiga(b, ev); }; });
+    pinta('p-diferidas', r.diferidas, function(x){
+      return '<div class="caso" data-id="'+esc(x.Caso_ID)+'"><div class="nom">'+
+        esc(x.paciente || 'Paciente sin ficha')+'</div>'+
+        '<div class="meta">'+esc(x.Folio_Caso)+' · venía del '+esc(x.Fecha_Cirugia||'sin fecha')+'</div>'+
+        '<div class="meta">'+esc(x.motivo||'')+'</div></div>';
+    });
+    $('p-dif-n').textContent = (r.diferidas && r.diferidas.length) || '';
     pinta('p-preaparto', r.preaparto_vencido, function(x){
       return '<div class="caso" data-id="'+esc(x.Caso_ID)+'"><div class="nom">'+esc(x.Folio_Caso)+
         '</div><div class="meta">venció '+esc(x.vencio)+'</div></div>';
