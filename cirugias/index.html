@@ -272,6 +272,16 @@ textarea{min-height:80px;resize:vertical}
 .corte.hoy{color:var(--zx-txt-marca)}
 .corte.hoy::after{background:linear-gradient(90deg,var(--zx-grad-a),transparent)}
 
+/* El número junto al título. Trece renglones revueltos no dicen nada; «5»
+   y «8» sí, y se leen sin contar tarjetas. */
+.cuenta{
+  display:inline-block;margin-left:8px;padding:2px 10px;border-radius:var(--r-full);
+  font-family:var(--zx-mono);font-size:12px;font-weight:600;vertical-align:middle;
+  background:var(--zx-acento-tenue);color:var(--zx-txt-marca);
+}
+.cuenta.wa{background:var(--alerta-bg);color:var(--alerta)}
+.cuenta:empty{display:none}
+
 .vacio{
   color:var(--tinta3);text-align:center;padding:44px 16px 40px;font-size:14px;
   background:url("../assets/zorvix-iso.png") center 16px/44px no-repeat;
@@ -599,10 +609,33 @@ html[data-tema="oscuro"] #acceso .iso{content:url("../assets/zorvix-iso-blanco.p
           si no llegan, el apartado vence y el quirófano se libera solo.</p>
         <div id="p-credenciales"></div>
       </div>
+      <!-- Fichas incompletas, partidas en dos.
+
+           Estaban revueltas en una sola lista y eso la volvía ilegible: el 11
+           de diciembre había trece renglones, ocho de ellos de cirugías de
+           octubre y noviembre que YA SE HICIERON. Quien abría la pantalla no
+           podía distinguir a quién alcanzaba a preparar de quién ya se operó,
+           y llegó a pedirse permiso para borrar renglones —que es lo último
+           que uno quiere hacer con un expediente incompleto—.
+
+           Son dos problemas distintos y por eso son dos listas:
+             · por venir  → todavía se puede pedir la ficha ANTES de operar.
+             · ya pasaron → la cirugía ocurrió y el expediente quedó sin ficha.
+                             Sigue pudiéndose pedir, y por eso conserva el
+                             mismo botón: separarlas es para verlas, no para
+                             dejar de trabajarlas. -->
       <div class="tarjeta">
-        <h2>Fichas incompletas</h2>
-        <p class="sub">Pacientes con cirugía apartada a los que les falta la ficha de identificación.</p>
+        <h2>Fichas incompletas · por venir <span id="p-ficha-n" class="cuenta"></span></h2>
+        <p class="sub">Pacientes con cirugía apartada a los que les falta la ficha de
+          identificación. Todavía hay tiempo de pedirla.</p>
         <div id="p-ficha"></div>
+      </div>
+      <div class="tarjeta">
+        <h2>Ya se operaron sin ficha <span id="p-ficha-pas-n" class="cuenta"></span></h2>
+        <p class="sub">La cirugía ya ocurrió y el expediente sigue sin ficha de
+          identificación. No es una lista para apurar a nadie: es lo que falta
+          por cerrar.</p>
+        <div id="p-ficha-pasadas"></div>
       </div>
       <div class="tarjeta">
         <h2>Apartados vencidos</h2>
@@ -2473,18 +2506,44 @@ async function cargaPendientes(){
         '<div class="nom">'+esc(x.quien)+'</div>'+
         '<div class="meta">'+esc(x.motivo)+' \u00b7 cirugía '+esc(x.Fecha_Cirugia||'sin fecha')+'</div></div>';
     });
-    pinta('p-ficha', r.ficha_incompleta, function(x){
+    /* El backend manda una sola lista; el corte se hace aquí porque ya viene
+       la fecha en cada renglón y no vale reabrir el backend por esto.
+       Una cirugía SIN fecha se trata como por venir: no se puede afirmar que
+       ya pasó, y equivocarse hacia ese lado la escondería. */
+    const hoyEs = hoyISO();
+    const fichas = r.ficha_incompleta || [];
+    const porVenir = fichas.filter(function(x){
+      const f = String(x.Fecha_Cirugia || '').slice(0, 10);
+      return !f || f >= hoyEs;
+    });
+    const yaPasaron = fichas.filter(function(x){
+      const f = String(x.Fecha_Cirugia || '').slice(0, 10);
+      return f && f < hoyEs;
+    });
+
+    const tarjetaFicha = function(x, tarde){
+      const f = String(x.Fecha_Cirugia || '').slice(0, 10);
       return '<div class="caso" data-id="'+esc(x.Caso_ID)+'"><div class="nom">'+esc(x.paciente)+
-        '</div><div class="meta">'+esc(x.Folio_Caso)+' · cirugía '+esc(x.Fecha_Cirugia||'sin fecha')+'</div>'+
+        '</div><div class="meta">'+esc(x.Folio_Caso)+' · cirugía '+esc(x.Fecha_Cirugia||'sin fecha')+
+        (tarde ? ' · hace ' + esc(diasDesde(f)) + ' días' : '') + '</div>'+
         '<button type="button" class="btn sec" style="margin-top:10px"'+
           ' data-liga="'+esc(x.Caso_ID)+'"'+
           ' data-pac="'+esc(x.Paciente_ID||'')+'"'+
           ' data-tel="'+esc(x.telefono||'')+'"'+
-          ' data-nom="'+esc(x.paciente||'')+'">Mandar liga al paciente</button></div>';
-    });
+          ' data-nom="'+esc(x.paciente||'')+'">'+
+          (tarde ? 'Pedir la ficha al paciente' : 'Mandar liga al paciente')+'</button></div>';
+    };
+
+    pinta('p-ficha', porVenir, function(x){ return tarjetaFicha(x, false); });
+    pinta('p-ficha-pasadas', yaPasaron, function(x){ return tarjetaFicha(x, true); });
+    $('p-ficha-n').textContent = porVenir.length || '';
+    $('p-ficha-pas-n').textContent = yaPasaron.length || '';
+    $('p-ficha-pas-n').classList.toggle('wa', yaPasaron.length > 0);
+
     /* Los botones se cablean después de pintar, no en el HTML: así no hay
        onclick con datos interpolados, que es por donde se cuela una comilla. */
-    Array.prototype.forEach.call(document.querySelectorAll('#p-ficha [data-liga]'),
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#p-ficha [data-liga], #p-ficha-pasadas [data-liga]'),
       function(b){ b.onclick = function(ev){ mandarLiga(b, ev); }; });
     pinta('p-preaparto', r.preaparto_vencido, function(x){
       return '<div class="caso" data-id="'+esc(x.Caso_ID)+'"><div class="nom">'+esc(x.Folio_Caso)+
@@ -2622,6 +2681,15 @@ async function mandarLiga(boton, ev){
     boton.insertAdjacentElement('afterend', err);
   }
   boton.disabled = false; boton.textContent = original;
+}
+
+/* Cuántos días lleva esperando un expediente. «hace 62 días» pesa distinto
+   que «2026-10-10», que hay que restar de cabeza para que signifique algo. */
+function diasDesde(fechaISO){
+  const a = new Date(String(fechaISO).slice(0,10) + 'T12:00:00');
+  const b = new Date(hoyISO() + 'T12:00:00');
+  if (isNaN(a.getTime())) return '?';
+  return Math.max(0, Math.round((b - a) / 86400000));
 }
 
 function pinta(destino, lista, fn){
