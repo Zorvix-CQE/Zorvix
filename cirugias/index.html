@@ -2723,6 +2723,57 @@ function fechaLarga(iso){
   return d.getDate() + ' de ' + MESES_ES[d.getMonth()] + ' de ' + d.getFullYear();
 }
 
+/* EL NÚMERO TAL COMO LO VA A MARCAR WHATSAPP.
+
+   Antes se tomaban los últimos 10 dígitos y se les pegaba un 52 enfrente. Con
+   eso, el +1 310 938 0277 de un paciente en Los Ángeles se convertía en
+   52 310 938 0277: un celular mexicano que no es suyo. El mensaje con su liga
+   personal se le iba a un desconocido. Hoy hay tres números así en la base.
+
+   La regla: si el número trae código de país se respeta; si son diez dígitos
+   pelones se asume México, que es lo que captura recepción. El 00 y el 01 se
+   quitan porque son prefijos para marcar desde un teléfono, no parte del
+   número —alguien capturó +01 707 804 6026, que es un número de California
+   con el 01 de larga distancia mexicana adelante—.
+
+   Cuando hubo que tocar el número, o el país no se reconoce, se marca como
+   dudoso y la pantalla lo dice. Vale más que alguien lo revise dos segundos
+   a que la liga se vaya al teléfono equivocado. */
+const LADAS = { '52':'México', '1':'EE.UU. o Canadá', '34':'España', '57':'Colombia',
+                '55':'Brasil', '54':'Argentina', '56':'Chile', '51':'Perú',
+                '44':'Reino Unido', '49':'Alemania', '33':'Francia', '39':'Italia' };
+
+function numeroWhats(crudo){
+  const original = String(crudo || '').replace(/\D/g, '');
+  if (!original) return { ok: false };
+
+  /* 044 y 045 eran el prefijo para marcarle a un celular mexicano desde un fijo
+     o desde otra ciudad. Ya no existen desde 2019, pero siguen capturados en
+     expedientes viejos y son inconfundibles, así que se corrigen sin marcar
+     nada: 044 + diez dígitos es un celular mexicano y punto. */
+  let d = original;
+  if (/^04[45]\d{10}$/.test(d)) d = d.slice(3);
+
+  const antes = d;
+  d = d.replace(/^00/, '').replace(/^0+/, '');
+  const toco = (d !== antes);
+
+  let pais = '';
+  if (d.length === 10) { d = '52' + d; pais = 'México'; }
+  else if (d.length === 12 && d.indexOf('52') === 0) pais = 'México';
+  else if (d.length === 11 && d.indexOf('1')  === 0) pais = 'EE.UU. o Canadá';
+  else {
+    const codigos = ['52','1','34','57','55','54','56','51','44','49','33','39'];
+    for (let i = 0; i < codigos.length; i++) {
+      if (d.indexOf(codigos[i]) === 0) { pais = LADAS[codigos[i]]; break; }
+    }
+  }
+
+  return { ok: true, e164: d, bonito: '+' + d,
+           pais: pais || 'país no reconocido',
+           dudoso: toco || !pais || d.length < 11 || d.length > 15 };
+}
+
 /* El mensaje que lee el paciente. Dos cosas que parecen detalle y no lo son:
 
    1. Cirujano_Nombre YA trae el tratamiento desde el padrón ("Dra. María del
@@ -2733,15 +2784,53 @@ function fechaLarga(iso){
 
    Si falta el cirujano o el procedimiento, la frase se acomoda sola en vez de
    mandar un corchete vacío. */
-function mensajeAlPaciente(nombre, caso, url, vence){
+function mensajeAlPaciente(nombre, caso, url, vence, idioma){
   const medico = String((caso && caso.Cirujano_Nombre) || '').trim();
   const proc   = String((caso && caso.Procedimiento_Principal) || '').trim();
+  const titulo = medico ? medico : 'ZORVIX';
+
+  /* INGLÉS. No es el español traducido palabra por palabra en dos puntos:
+     a un paciente de Estados Unidos no se le pide el INE —no tiene— sino una
+     identificación oficial con fotografía de las que sí trae, y en inglés el
+     médico no lleva artículo («Dr. Soto has chosen», no «The Dr. Soto»). */
+  if (idioma === 'en') {
+    const elMedicoEN = medico ? medico : 'Your treating physician';
+    const suCxEN     = proc ? '*' + proc + '*' : 'your procedure';
+
+    return '*' + titulo + '* | Important information about your surgery\n\n' +
+
+      'Hello, ' + nombre + '. I am *Claudia Falcón*, from *ZORVIX, Centro Quirúrgico ' +
+      'Especializado*, in Mexico City.\n\n' +
+
+      elMedicoEN + ' has chosen our facilities to perform ' +
+      (proc ? 'your ' + suCxEN : suCxEN) + '.\n\n' +
+
+      'I am reaching out to accompany you through the preparations and to help you ' +
+      'complete your medical record before your procedure.\n\n' +
+
+      'We have set up a digital registration that you can complete from your phone in ' +
+      'about 5 minutes. You will only need a valid government-issued photo ID ' +
+      '(passport, driver license or equivalent) at hand, to photograph during the ' +
+      'registration.\n\n' +
+
+      'Please complete your registration here:\n' +
+      url + '\n\n' +
+
+      '*This link is personal and confidential. Please do not share it.*\n\n' +
+
+      'To confirm that you received this information, I would appreciate it if you ' +
+      'reply to this message with the word *CONFIRM*.\n\n' +
+
+      'It will be a pleasure to welcome you at ZORVIX.\n\n' +
+
+      'Claudia Falcón\n' +
+      'ZORVIX | Centro Quirúrgico Especializado';
+  }
 
   /* Si falta el cirujano o el procedimiento, la frase se acomoda sola. Mandar
      un corchete vacío a una paciente es peor que decirlo en general. */
   const elMedico = medico ? 'El ' + medico : 'Su médico tratante';
   const suCx     = proc ? '*' + proc + '*' : 'su procedimiento';
-  const titulo   = medico ? medico : 'ZORVIX';
 
   return '*' + titulo + '* | Información importante sobre su cirugía\n\n' +
 
@@ -2792,7 +2881,6 @@ async function mandarLiga(boton, ev){
 
     const nombre = String(r.paciente || boton.dataset.nom || '').trim().split(/\s+/)[0];
     const vence  = String(r.vence || '').slice(0, 10);
-    const texto  = mensajeAlPaciente(nombre, caso, r.url, vence);
 
     try { await navigator.clipboard.writeText(r.url); } catch(e){ /* sin portapapeles, ni modo */ }
 
@@ -2804,29 +2892,48 @@ async function mandarLiga(boton, ev){
 
        El resultado reemplaza al botón EN SU LUGAR y no se usa aviso(), que hace
        innerHTML sobre el contenedor y borraría la lista de pendientes entera. */
-    const tel = String(r.telefono || telefono || '').replace(/\D/g, '').slice(-10);
+    const num  = numeroWhats(r.telefono || telefono || '');
     const caja = document.createElement('div');
     caja.style.marginTop = '10px';
 
-    if (tel) {
-      const a = document.createElement('a');
-      a.className = 'btn sec';
-      a.style.display = 'inline-block';
-      a.style.textDecoration = 'none';
-      a.href = 'https://wa.me/52' + tel + '?text=' + encodeURIComponent(texto);
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = 'Abrir WhatsApp con el mensaje listo';
-      a.onclick = function(e){ e.stopPropagation(); };
-      caja.appendChild(a);
+    /* Dos botones, siempre los dos. No se adivina el idioma por el país del
+       teléfono: hay pacientes mexicanos con número de Estados Unidos y al
+       revés. Quien manda el mensaje sabe con quién está hablando. */
+    if (num.ok) {
+      [['es', 'Abrir WhatsApp · español'], ['en', 'Open WhatsApp · English']]
+        .forEach(function(par){
+          const a = document.createElement('a');
+          a.className = 'btn sec';
+          a.style.display = 'inline-block';
+          a.style.textDecoration = 'none';
+          a.style.marginRight = '8px';
+          a.href = 'https://wa.me/' + num.e164 + '?text=' +
+                   encodeURIComponent(mensajeAlPaciente(nombre, caso, r.url, vence, par[0]));
+          a.target = '_blank';
+          a.rel = 'noopener';
+          a.textContent = par[1];
+          a.onclick = function(e){ e.stopPropagation(); };
+          caja.appendChild(a);
+        });
+    }
+
+    /* El número a la vista, siempre. Es la única forma de cachar uno mal
+       capturado ANTES de mandarle a un desconocido la liga de un paciente. */
+    if (num.ok) {
+      const quien = document.createElement('div');
+      quien.className = 'meta' + (num.dudoso ? ' wa' : '');
+      quien.style.marginTop = '6px';
+      quien.textContent = 'Se manda a ' + num.bonito + ' · ' + num.pais +
+        (num.dudoso ? ' — revise que el número esté bien antes de enviar' : '');
+      caja.appendChild(quien);
     }
 
     const nota = document.createElement('div');
     nota.className = 'meta';
-    nota.style.marginTop = '6px';
+    nota.style.marginTop = '4px';
     nota.textContent = 'Liga generada y copiada al portapapeles. Vence el ' + fechaLarga(vence) +
-      (tel ? '. Si generas otra, ésta deja de servir.'
-           : '. Este paciente no tiene teléfono: pégala tú donde corresponda.');
+      (num.ok ? '. Si generas otra, ésta deja de servir.'
+              : '. Este paciente no tiene teléfono: pégala tú donde corresponda.');
     caja.appendChild(nota);
 
     boton.replaceWith(caja);
