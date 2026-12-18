@@ -3315,7 +3315,10 @@ function pintaResultadoQ(r, telefono){
   const nombre = String($('q-paciente').value || '').trim().split(/\s+/)[0];
   const texto  = mensajeCotizacion(nombre, r.folio, r.url, r.vigenciaHasta,
                                    pesos(r.total), r.cirujanoNombre);
-  const tel = String(telefono || '').replace(/\D/g, '').slice(-10);
+  /* Mismo criterio que en la liga de la ficha: el código de país se respeta.
+     Aquí también salía todo con 52 enfrente, así que la cotización de un
+     paciente con número de Estados Unidos se iba a un celular mexicano. */
+  const num = numeroWhats(telefono);
 
   const caja = $('q-resultado');
   caja.classList.remove('oculto');
@@ -3338,13 +3341,20 @@ function pintaResultadoQ(r, telefono){
 
   const acciones = $('q-acciones');
 
-  if (tel){
+  if (num.ok){
     const a = document.createElement('a');
     a.className = 'btn'; a.style.display = 'inline-block'; a.style.textDecoration = 'none';
-    a.href = 'https://wa.me/52' + tel + '?text=' + encodeURIComponent(texto);
+    a.href = 'https://wa.me/' + num.e164 + '?text=' + encodeURIComponent(texto);
     a.target = '_blank'; a.rel = 'noopener';
     a.textContent = 'Abrir WhatsApp con el mensaje listo';
     acciones.appendChild(a);
+
+    const quien = document.createElement('div');
+    quien.className = 'meta' + (num.dudoso ? ' wa' : '');
+    quien.style.cssText = 'width:100%;margin-top:6px';
+    quien.textContent = 'Se manda a ' + num.bonito + ' · ' + num.pais +
+      (num.dudoso ? ' — revise que el número esté bien antes de enviar' : '');
+    acciones.appendChild(quien);
   }
 
   const ver = document.createElement('a');
