@@ -258,6 +258,10 @@ textarea{min-height:80px;resize:vertical}
 }
 .caso .nom{font-weight:600;margin-top:5px;font-size:15px}
 .caso .meta{color:var(--tinta2);font-size:13px;margin-top:3px}
+/* El renglón de la liga cuando algo falta —vencida o nunca mandada—. No es un
+   error del sistema, es trabajo pendiente de alguien, así que se marca en
+   ámbar y no en rojo. */
+.caso .meta.wa{color:var(--alerta);font-weight:600}
 /* El renglón que separa HOY de lo que sigue y de lo que ya pasó. No es
    decoración: sin él la lista vuelve a ser un listado de 38 fechas en el
    que hay que leer cada una para saber dónde empieza el día. */
@@ -2621,17 +2625,50 @@ async function cargaPendientes(){
       return f && f < hoyEs;
     });
 
+    /* EL ESTADO DE LA LIGA, EN EL RENGLÓN DEL PACIENTE.
+
+       Hasta ahora la tarjeta decía quién falta y nada más. Con eso, una liga
+       vencida se veía idéntica a una que nunca se mandó, y las dos se veían
+       igual que una recién enviada: no había manera de saber a quién hay que
+       insistirle. Nadie reenviaba hasta que la paciente llamaba a quejarse.
+
+       Los usos son la parte que más dice. Una paciente que abrió su liga seis
+       veces y no terminó no tiene un problema de liga: tiene un problema con
+       el formulario, y reenviárselo no va a cambiar nada. Por eso el dato va
+       junto al botón y no escondido. */
+    const estadoLiga = function(l){
+      if (!l) return { txt: 'Nunca se le ha mandado la liga',
+                       ojo: true, verbo: 'Mandar liga al paciente' };
+
+      const abrio = l.usos > 0
+        ? ' · la abrió ' + l.usos + (l.usos === 1 ? ' vez' : ' veces') + ' y no terminó'
+        : ' · nunca la abrió';
+
+      if (l.estado === 'vigente') {
+        return { txt: 'Liga vigente hasta el ' + fechaLarga(l.vence) + abrio,
+                 ojo: false, verbo: 'Volver a mandar la liga' };
+      }
+
+      const d = l.vence ? diasDesde(l.vence) : null;
+      const cuando = (d === null || d === '?') ? '' :
+                     ' hace ' + d + (d === 1 ? ' día' : ' días');
+      return { txt: 'Liga vencida' + cuando + abrio,
+               ojo: true, verbo: 'Reenviar liga al paciente' };
+    };
+
     const tarjetaFicha = function(x, tarde){
       const f = String(x.Fecha_Cirugia || '').slice(0, 10);
+      const L = estadoLiga(x.liga);
       return '<div class="caso" data-id="'+esc(x.Caso_ID)+'"><div class="nom">'+esc(x.paciente)+
         '</div><div class="meta">'+esc(x.Folio_Caso)+' · cirugía '+esc(x.Fecha_Cirugia||'sin fecha')+
         (tarde ? ' · hace ' + esc(diasDesde(f)) + ' días' : '') + '</div>'+
+        '<div class="meta'+(L.ojo ? ' wa' : '')+'">'+esc(L.txt)+'</div>'+
         '<button type="button" class="btn sec" style="margin-top:10px"'+
           ' data-liga="'+esc(x.Caso_ID)+'"'+
           ' data-pac="'+esc(x.Paciente_ID||'')+'"'+
           ' data-tel="'+esc(x.telefono||'')+'"'+
           ' data-nom="'+esc(x.paciente||'')+'">'+
-          (tarde ? 'Pedir la ficha al paciente' : 'Mandar liga al paciente')+'</button></div>';
+          (tarde ? 'Pedir la ficha al paciente' : L.verbo)+'</button></div>';
     };
 
     pinta('p-ficha', porVenir, function(x){ return tarjetaFicha(x, false); });
@@ -2699,27 +2736,41 @@ function fechaLarga(iso){
 function mensajeAlPaciente(nombre, caso, url, vence){
   const medico = String((caso && caso.Cirujano_Nombre) || '').trim();
   const proc   = String((caso && caso.Procedimiento_Principal) || '').trim();
-  const oficio = /^dra\.?\s/i.test(medico) ? 'cirujana' : 'cirujano';
-  const suCx   = proc ? '*' + proc + '*' : 'cirugía';
 
-  const presenta = medico
-    ? 'Somos *ZORVIX, Centro Quirúrgico Especializado*, el centro que su ' + oficio +
-      ', *' + medico + '*, ha elegido para realizar su ' + suCx + '.'
-    : 'Somos *ZORVIX, Centro Quirúrgico Especializado*, el centro donde se realizará su ' +
-      suCx + '.';
+  /* Si falta el cirujano o el procedimiento, la frase se acomoda sola. Mandar
+     un corchete vacío a una paciente es peor que decirlo en general. */
+  const elMedico = medico ? 'El ' + medico : 'Su médico tratante';
+  const suCx     = proc ? '*' + proc + '*' : 'su procedimiento';
+  const titulo   = medico ? medico : 'ZORVIX';
 
-  const caduca = vence ? '\n\nEstará disponible hasta el *' + fechaLarga(vence) + '*.' : '';
+  return '*' + titulo + '* | Información importante sobre su cirugía\n\n' +
 
-  return 'Hola, ' + nombre + '.\n\n' +
-    presenta + '\n\n' +
-    'Para continuar con la preparación de su cirugía, necesitamos completar algunos ' +
-    'datos de su expediente.\n\n' +
-    'Hemos preparado para usted un proceso sencillo que puede realizar desde su celular ' +
-    'en solo unos minutos. Únicamente necesitará tener a la mano su INE para tomarle ' +
-    'una fotografía:\n\n' +
+    'Hola, ' + nombre + '. Soy *Claudia Falcón*, de *ZORVIX, Centro Quirúrgico ' +
+    'Especializado*.\n\n' +
+
+    elMedico + ' ha elegido nuestras instalaciones para realizar ' +
+    (proc ? 'su ' + suCx : suCx) + '.\n\n' +
+
+    'Me pongo en contacto con usted para acompañarle durante los preparativos y ' +
+    'ayudarle a completar su expediente clínico antes de su procedimiento.\n\n' +
+
+    'Hemos habilitado un registro digital que podrá completar cómodamente desde su ' +
+    'celular en aproximadamente 5 minutos. Únicamente necesitará tener a la mano una ' +
+    'identificación oficial vigente con fotografía (INE, pasaporte o documento ' +
+    'equivalente) para fotografiarla durante el registro.\n\n' +
+
+    'Acceda a su registro aquí:\n' +
     url + '\n\n' +
-    '*Su liga es personal y confidencial. Por favor, no la comparta.*' + caduca + '\n\n' +
-    'Agradecemos su confianza. En *ZORVIX* cuidamos cada detalle desde antes de su llegada.';
+
+    '*Su liga es personal y confidencial. Le pedimos no compartirla.*\n\n' +
+
+    'Para confirmar que recibió esta información, le agradeceré responder a este ' +
+    'mensaje con la palabra *CONFIRMO*.\n\n' +
+
+    'Será un gusto recibirle en ZORVIX.\n\n' +
+
+    'Claudia Falcón\n' +
+    'ZORVIX | Centro Quirúrgico Especializado';
 }
 
 async function mandarLiga(boton, ev){
