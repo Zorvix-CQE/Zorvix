@@ -2723,6 +2723,21 @@ function fechaLarga(iso){
   return d.getDate() + ' de ' + MESES_ES[d.getMonth()] + ' de ' + d.getFullYear();
 }
 
+/* La misma fecha para el mensaje en inglés: "December 25, 2026". Se escribe
+   con el mes en letra a propósito — 12/25 y 25/12 son la misma fecha para dos
+   personas distintas, y una paciente que lee mal el día de su liga la deja
+   vencer. */
+const MESES_EN = ['January','February','March','April','May','June',
+                  'July','August','September','October','November','December'];
+
+function fechaLargaEN(iso){
+  const s = String(iso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s + 'T12:00:00');
+  if (isNaN(d.getTime())) return s;
+  return MESES_EN[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear();
+}
+
 /* EL NÚMERO TAL COMO LO VA A MARCAR WHATSAPP.
 
    Antes se tomaban los últimos 10 dígitos y se les pegaba un 52 enfrente. Con
@@ -2816,7 +2831,9 @@ function mensajeAlPaciente(nombre, caso, url, vence, idioma){
       'Please complete your registration here:\n' +
       url + '\n\n' +
 
-      '*This link is personal and confidential. Please do not share it.*\n\n' +
+      '*This link is personal and confidential. Please do not share it.*' +
+      (vence ? '\nIt will remain available until *' + fechaLargaEN(vence) + '*.' : '') +
+      '\n\n' +
 
       'To confirm that you received this information, I would appreciate it if you ' +
       'reply to this message with the word *CONFIRM*.\n\n' +
@@ -2851,7 +2868,9 @@ function mensajeAlPaciente(nombre, caso, url, vence, idioma){
     'Acceda a su registro aquí:\n' +
     url + '\n\n' +
 
-    '*Su liga es personal y confidencial. Le pedimos no compartirla.*\n\n' +
+    '*Su liga es personal y confidencial. Le pedimos no compartirla.*' +
+    (vence ? '\nEstará disponible hasta el *' + fechaLarga(vence) + '*.' : '') +
+    '\n\n' +
 
     'Para confirmar que recibió esta información, le agradeceré responder a este ' +
     'mensaje con la palabra *CONFIRMO*.\n\n' +
