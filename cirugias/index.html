@@ -606,6 +606,25 @@ html[data-tema="oscuro"] #acceso .iso{content:url("../assets/zorvix-iso-blanco.p
 
     <!-- Pendientes -->
     <section id="vista-pendientes" class="vista oculto">
+      <!-- El importador de la agenda, a la vista.
+
+           Corre cada 15 minutos y siempre reportó lo que hacía, pero al
+           registro de ejecución de Apps Script, que nadie abre nunca. El 20
+           de diciembre un expediente duplicado se detectó sólo porque alguien
+           estaba ahí leyendo por casualidad, y una cirugía que cambió de sede
+           no se reflejó en el expediente durante dos días. Un aviso que nadie
+           ve no es un aviso.
+
+           Va hasta arriba y no al final a propósito: si el importador se
+           murió, todo lo demás de esta pantalla está diciendo mentiras, y eso
+           hay que saberlo ANTES de leer lo de abajo, no después. -->
+      <div class="tarjeta oculto" id="t-import">
+        <h2>Importación de la agenda <span id="i-estado" class="cuenta"></span></h2>
+        <p class="sub" id="i-latido"></p>
+        <div id="i-huerfanos"></div>
+        <div id="i-avisos"></div>
+        <p class="sub" id="i-ultimo"></p>
+      </div>
       <div class="tarjeta">
         <h2>Credenciales pendientes</h2>
         <p class="sub">Casos apartados a nombre de un médico al que le faltan documentos. El espacio
@@ -2697,7 +2716,91 @@ async function cargaPendientes(){
       return '<div class="caso" data-id="'+esc(x.Caso_ID)+'"><div class="nom">'+esc(x.Folio_Caso)+
         '</div><div class="meta">cirugía '+esc(x.Fecha_Cirugia||'sin fecha')+'</div></div>';
     });
+    cargaImportacion();
   }catch(e){ aviso('p-ficha','malo', e.message); }
+}
+
+/* ── La última importación de la agenda ───────────────────────────────
+   Dos preguntas, y nada más esas dos:
+
+   ¿Sigue vivo? El importador corre cada 15 minutos. Si la última corrida
+   es vieja, el disparador se cayó y esta pantalla completa se volvió un
+   retrato de ayer sin avisarle a nadie. Eso se tiene que ver solo.
+
+   ¿Qué pidió atención? Lo que entró y salió bien no necesita que nadie lo
+   mire; para eso está la agenda. Aquí sólo salen los casos vivos que se
+   quedaron sin evento y lo que el importador no pudo resolver por su
+   cuenta. Si esta tarjeta está en blanco debajo del renglón de arriba, es
+   buena señal. */
+async function cargaImportacion(){
+  const caja = $('t-import');
+  let r;
+  try { r = await api('ultimaImportacion'); }
+  catch(e){ caja.classList.add('oculto'); return; }
+  if (!r || !r.visible) { caja.classList.add('oculto'); return; }
+  caja.classList.remove('oculto');
+
+  if (r.nunca) {
+    $('i-estado').textContent = '';
+    $('i-latido').innerHTML = '<span class="pastilla warn">todavía no corre</span> ' +
+      'El importador no ha dejado registro de ninguna corrida.';
+    $('i-huerfanos').innerHTML = '';
+    $('i-avisos').innerHTML = '';
+    $('i-ultimo').textContent = '';
+    return;
+  }
+
+  const m = r.hace_minutos;
+  const cuando = (m === null) ? 'en una fecha que no se pudo leer'
+    : m < 2    ? 'hace un momento'
+    : m < 60   ? 'hace ' + m + ' minutos'
+    : m < 1440 ? 'hace ' + Math.round(m / 60) + ' horas'
+    :            'hace ' + Math.round(m / 1440) + ' días';
+
+  $('i-estado').textContent = r.total ? r.total + ' en la agenda' : '';
+  $('i-latido').innerHTML = r.dormido
+    ? '<span class="pastilla warn">el importador está dormido</span> ' +
+      'La última corrida fue ' + esc(cuando) + ' (' + esc(r.corrio_en) + '). ' +
+      'Corre cada 15 minutos: si lleva más, dejó de correr, y nada de lo que ' +
+      've en esta pantalla se está actualizando solo.'
+    : 'Corrió ' + esc(cuando) + ' \u00b7 ' + esc(r.corrio_en) +
+      ' \u00b7 revisó del ' + esc(r.ventana) +
+      ' \u00b7 ' + r.total + ' cirugías de Zorvix' +
+      (r.sin_sede ? ' \u00b7 ' + r.sin_sede + ' eventos sin campo Sede, que no se pueden clasificar' : '');
+
+  const d = r.detalle || {};
+
+  /* Huérfanos: casos vivos cuyo evento ya no está en la agenda. El
+     importador los reporta pero NO los cancela, porque aquí la señal es una
+     ausencia, y una ausencia también la produce un permiso revocado o una
+     agenda que no cargó. Los resuelve una persona, desde el caso. */
+  const hu = d.huerfanos || [];
+  if (hu.length) {
+    pinta('i-huerfanos', hu, function(x){
+      return '<div class="caso" data-id="'+esc(x.caso)+'"><div class="top">'+
+        '<span class="folio">'+esc(x.folio || x.caso)+'</span>'+
+        '<span class="pastilla warn">ya no está en la agenda</span></div>'+
+        '<div class="meta">'+esc(x.fecha)+' \u00b7 '+esc(x.estatus)+'</div>'+
+        '<div class="meta wa">'+esc(x.razon)+'</div></div>';
+    });
+  } else {
+    $('i-huerfanos').innerHTML = '';
+  }
+
+  const avisos = (d.avisos || []).concat(d.canceladasSinCaso || []);
+  $('i-avisos').innerHTML = avisos.length
+    ? '<p class="sub">Lo que el importador no pudo resolver solo:</p>' +
+      avisos.map(function(s){
+        return '<div class="caso"><div class="meta wa">'+esc(s)+'</div></div>';
+      }).join('')
+    : '';
+
+  $('i-ultimo').textContent = r.detalle_en
+    ? 'Último movimiento: ' + r.detalle_en + ' \u2014 ' +
+      (d.nuevos || []).length + ' nuevas, ' +
+      (d.actualizados || []).length + ' actualizadas, ' +
+      (d.canceladas || []).length + ' canceladas.'
+    : '';
 }
 
 /* Genera la liga de la ficha y abre WhatsApp con el mensaje listo. NO manda
